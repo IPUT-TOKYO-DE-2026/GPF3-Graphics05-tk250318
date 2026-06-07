@@ -1,122 +1,107 @@
 ﻿#include "FrameBufferEmulator.h"
-#include <vector>
 
+int N = 6;
+constexpr int MAX_CNT = 10000; // 操作数の最大許容値
+int b[MAX_CNT] = { 1, 4, 1, 3, 2, 4 }; // 現在のブロックの各列の高さを格納する配列
+int tmp[MAX_CNT]; // 操作の途中、一時的に新しい列の高さを格納するための作業用配列
+int cnt;
+unsigned char rectColor[] = { 0, 200, 0 };
+unsigned char gridColor[] = { 200, 200, 200 };
 
-const int BPP = 3; // 1ピクセルあたりのバイト数
-
-std::vector<int> currentBlock = { 1, 4, 1, 3, 2, 4 }; // 1回分のブロックの状態を表す配列
-std::vector<std::vector<int>> history; // 全ての履歴を保存する「配列の配列」
-int currentStep = 0; // 現在表示している履歴の番号
-
-// ブロックが左から 1, 2, 3, 4, 5 になっているかチェック
-bool isComplete(const std::vector<int>& block) {
-    if (block.size() != 5) return false;
-    for (int i = 0; i < 5; ++i) {
-        if (block[i] != i + 1) return false;
+// 長方形を描画する
+void drawRectangle(unsigned char* buff, int width, int height, int sx, int sy, int w, int h, unsigned char color[3])
+{
+    int ex = sx + w;
+    int ey = sy + h;
+    unsigned char* pixel;
+    for (int i = sy; i < ey; i++) { // 縦方向のループ
+        pixel = buff + i * width * 3 + sx * 3; // フレームバッファ上で1行書き始める位置
+        for (int j = sx; j < ex; j++) { // 横方向のループ
+            *pixel++ = color[0]; // B
+            *pixel++ = color[1]; // G
+            *pixel++ = color[2]; // R
+        }
     }
-    return true;
 }
 
+// 格子を描画する
+void drawGrids(unsigned char* buff, int width, int height, int w, int h, unsigned char color[3])
+{
+    // 横線
+    for (int y = 0; y < height; y += h) { // 縦方向のループ
+        unsigned char* p = buff + (y * width * 3); // 書き込み始める位置を求める(行)
+        for (int x = 0; x < width; x++) { // 横方向のループ
+            *p++ = color[0];
+            *p++ = color[1];
+            *p++ = color[2];
+        }
+    }
+    // 縦線
+    for (int x = 0; x < width; x += w) { // 横方向のループ
+        for (int y = 0; y < height; y++) { // 縦方向のループ
+            unsigned char* p = buff + ((y * width + x) * 3); // 書き込み始める位置を求める(列)
+            *p++ = color[0];
+            *p++ = color[1];
+            *p++ = color[2];
+        }
+    }
+}
 
-// 初期化処理（最初に1回だけ呼び出される）
 void FrameBufferEmulator::initUser()
 {
-    // 最初の状態を履歴の0番目に保存
-    history.push_back(currentBlock);
-
-    // 完成状態になるまで計算を繰り返して、履歴を作り置きする
-    // （※無限ループ対策として念のため最大回数100を設定）
-    int max_loops = 100;
-    while (!isComplete(currentBlock) && max_loops > 0) {
-
-        // ブロックの一番下の列を入れるための変数を作る
-        int bottomBlocks = 0;
-
-        // 仮置き用の配列を作る
-        std::vector<int> nextBlock;
-
-        for (int i = 0; i < currentBlock.size(); ++i) {
-            if (currentBlock[i] > 0) {
-                // 一番下の行を引いた回数分、変数に足す
-                bottomBlocks++;
-
-                // 1段分削る（-1する）。
-                // もし0になったら配列に入れないことで、自動的に左詰めになる
-                if (currentBlock[i] - 1 > 0) {
-                    nextBlock.push_back(currentBlock[i] - 1);
-                }
-            }
-        }
-
-        // 最後の列に変数を足す
-        nextBlock.push_back(bottomBlocks);
-
-        // 仮置き用の配列の中身を Block に上書きする
-        currentBlock = nextBlock;
-
-        // 操作後の状態を履歴に追加
-        history.push_back(currentBlock);
-
-        max_loops--;
-    }
+    cnt = 0;
 }
 
-
-// 描画処理（毎フレーム呼び出される）
 void FrameBufferEmulator::drawUser(unsigned char* buff, int mode, int keyLevel, int keyTrigger)
 {
-    if (keyTrigger == SDLK_RIGHT && currentStep < history.size() - 1) {
-        currentStep++; // 次の履歴へ
+    bool isTriangle = true;
+    if (b[0] != 1) { // 最初の列の高さが1でなければ、「三角形」ではない
+        isTriangle = false;
     }
-    if (keyTrigger == SDLK_LEFT && currentStep > 0) {
-        currentStep--; // 前の履歴へ戻る
+    // 2列目以降を確認
+    for (int i = 1; i < N; i++) {
+        // i番目の列の高さが、(i-1)番目の列の高さに1を加えたものでなければ、「三角形」ではない
+        if (b[i] != b[i - 1] + 1) {
+            isTriangle = false;
+            break; // 条件を満たさないものが見つかった時点で2列目以降の確認を終了
+        }
     }
 
-    // 現在のステップの配列を取得
-    std::vector<int> targetBlock = history[currentStep];
+    int sx = 0; // 一番左の位置
+    int rectSize = 50;
+    for (int i = 0; i < N; i++) { // 横方向のループ
+        int sy = 450; // 一番下の段の位置
+        for (int j = 0; j < b[i]; j++) { // 縦 (段) 方向のループ
+            drawRectangle(buff, width, height, sx, sy, rectSize, rectSize, rectColor);
+            sy -= rectSize; // 1段上の位置にずらす
+        }
+        sx += rectSize; // ひとつ右にずらす
+    }
 
+    drawGrids(buff, width, height, rectSize, rectSize, gridColor); // グリッド描画
 
-    // ブロックの描画処理
-    // ブロック1つのサイズと、描画を始める基準の座標（左下）
-    int blockSize = 40;
-    int startX = 50;  // 左から50pxの位置
-    int startY = 400; // 上から400pxの位置（ここを底辺とする）
+    if (isTriangle) {
+        return; // もし配列bが「三角形」の形になっていれば終了
+    }
 
-    // 列の数だけループ
-    for (int col = 0; col < targetBlock.size(); ++col) {
-        int colheight = targetBlock[col]; // その列のブロックの数
+    if (keyTrigger == SDLK_RIGHT) { // 右矢印キーが押されたらステップを進める
+        if (cnt > MAX_CNT) { return; }
 
-        // その列にあるブロックの数だけ、下から上へ積むようにループ
-        for (int row = 0; row < colheight; ++row) {
-
-            // ブロックを描く座標を計算（間には2pxの隙間を空ける）
-            int x = startX + col * (blockSize + 2);
-            int y = startY - row * (blockSize + 2);
-
-            // メモを再現：最後の列（新しく積まれた列）は「白」、それ以外は「黒」
-            int colorR = 0, colorG = 0, colorB = 0; // デフォルトは黒
-
-            if (col == targetBlock.size() - 1) {
-                // 最後の列なら白にする
-                colorR = 255; colorG = 255; colorB = 255;
-            }
-
-            // 四角形（ブロック）を塗りつぶして描画
-            for (int dy = 0; dy < blockSize; ++dy) {
-                for (int dx = 0; dx < blockSize; ++dx) {
-                    int drawX = x + dx;
-                    int drawY = y + dy;
-
-                    // 画面外にはみ出さないようにチェック
-                    if (drawX >= 0 && drawX < width && drawY >= 0 && drawY < height) {
-                        int index = (drawY * width + drawX) * BPP;
-                        buff[index + 0] = colorR;
-                        buff[index + 1] = colorG;
-                        buff[index + 2] = colorB;
-                        if (BPP == 4) buff[index + 3] = 255;
-                    }
-                }
+        // ブロックの数が1より多い列で新しい列を作る
+        int m = 0; // 高さ1より大きい列の数をカウントする変数。これが新しいtmp配列の要素数になる
+        // 配列bの各列をチェック
+        for (int i = 0; i < N; i++) {
+            if (b[i] > 1) { // 列の高さが1より大きい場合
+                tmp[m++] = b[i] - 1; // その列の高さから1を引いた値をtmp配列に格納する
             }
         }
+        // この時点で、tmp配列には高さが1減らされた列(元の高さが1だった列は消滅)が格納され、mはその数となる
+        // tmp配列の内容(新しい列の状態)をb配列にコピー
+        for (int i = 0; i < m; i++) {
+            b[i] = tmp[i];
+        }
+        b[m] = N; // 元の列の数 N (この操作を行う前のNの値) を、新しい列としてb配列の末尾に追加
+        N = m + 1; // 新しい列の数を更新します (高さ1より大きかった列の数 m + 新しく追加した1列)
+        cnt++;
     }
 }
